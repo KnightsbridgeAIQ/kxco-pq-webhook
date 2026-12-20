@@ -120,9 +120,9 @@
     "kxco-post-quantum": "^1.13.0"
   },
   "devDependencies": {
-    "fast-check": "4.11.0",
+    "fast-check": "4.11.1",
     "fastify": "^5.0.0",
-    "kxco-post-quantum": "^1.13.0"
+    "kxco-post-quantum": "^1.15.0"
   },
   "scripts": {
     "test": "node --test --test-reporter=spec test/builders.test.js test/client.test.js test/adapters.test.js test/fastify.test.js test/response-signing.test.js test/verified-fetch.test.js test/jws-signature.test.js test/property.test.js test/ml-dsa-87.test.js",
