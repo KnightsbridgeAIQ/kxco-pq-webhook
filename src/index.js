@@ -21,7 +21,7 @@
 // it deliberately exposes the raw helpers below for callers who want to
 // drop down past the builders.
 
-export { createSigner, createVerifier }      from './builders.js'
+export { createSigner, createVerifier, ENVELOPE_HEADER } from './builders.js'
 export { signedFetch, signedEnvelope }       from './client.js'
 export { signResponse, isStreamingBody }     from './response-core.js'
 export { verifiedFetch, KxcoResponseError }  from './verified-fetch.js'
