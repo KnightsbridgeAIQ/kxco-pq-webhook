@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (Unreleased)
+## 1.5.0 (2026-12-22)
 
 Security hardening. Behaviour changes and an opt-in wire-format addition, so this is a minor release. Thanks to iblitzc0de for reporting these issues responsibly.
 
