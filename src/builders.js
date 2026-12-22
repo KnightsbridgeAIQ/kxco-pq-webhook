@@ -16,9 +16,68 @@
 // Both builders are pure JS, no I/O, no globals — suitable for use inside
 // Workers / serverless / edge runtimes.
 
-import { webhook, mlDsa87 } from 'kxco-post-quantum'
+import { webhook, mlDsa, mlDsa87, fingerprint } from 'kxco-post-quantum'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
 const { signDelivery, verifyDelivery, hmacHex, pqSign, envelope } = webhook
+
+// ── Envelope v2 ──────────────────────────────────────────────────────────────
+//
+// v1, the contract's original envelope, signs `${timestamp}.${rawBody}`. The
+// event name and delivery id travel in headers that neither signature covers,
+// and a webhook delivery and a signed API response sign the same bytes.
+//
+// v2 signs, as UTF-8 bytes joined by "\n" (0x0A):
+//
+//   "kxco-v2" \n context \n timestamp \n event \n deliveryId \n rawBody
+//
+// `context` is "webhook" for a delivery and "response" for a signed API
+// response, so neither can be presented as the other. `event` and
+// `deliveryId` are the X-KXCO-Event and X-KXCO-Delivery values, or "" when
+// absent. Both are printable ASCII (0x20 to 0x7E), so no value can contain the
+// separator. A v2 message carries `X-KXCO-Envelope: v2`; a message without it
+// is v1. Each envelope verifies only as itself: a v1 signature relabelled v2,
+// or a v2 signature with the header removed, fails.
+//
+// Signers default to v1, so existing receivers keep verifying. Verifiers take
+// either by default and can be set to refuse v1 (`envelope: 'v2'`).
+
+export const ENVELOPE_HEADER = 'X-KXCO-Envelope'
+const V2_TAG = 'kxco-v2'
+const CONTEXTS = new Set(['webhook', 'response'])
+const FIELD_RE = /^[\x20-\x7e]*$/
+
+function checkContext_(context, where) {
+  if (!CONTEXTS.has(context)) {
+    throw new TypeError(`${where}: context must be 'webhook' or 'response' (got ${JSON.stringify(context)})`)
+  }
+}
+
+function envelopeV2_(context, timestamp, event, deliveryId, rawBody) {
+  const head = Buffer.from(`${V2_TAG}\n${context}\n${timestamp}\n${event}\n${deliveryId}\n`, 'utf8')
+  const body = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : (Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody))
+  return Buffer.concat([head, body])
+}
+
+function hmacHexBytes_(secret, message) {
+  return createHmac('sha256', typeof secret === 'string' ? Buffer.from(secret, 'utf8') : secret).update(message).digest('hex')
+}
+
+function constantTimeStringEquals_(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false
+  const x = Buffer.from(a, 'utf8')
+  const y = Buffer.from(b, 'utf8')
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+const PQ_SIGNERS = {
+  'ml-dsa-65': { prefix: 'ml-dsa-65=', sign: (sk, m) => mlDsa.sign(sk, m), verify: (pk, m, s) => mlDsa.verify(pk, m, s) },
+  'ml-dsa-87': { prefix: 'ml-dsa-87=', sign: (sk, m) => mlDsa87.sign(sk, m), verify: (pk, m, s) => mlDsa87.verify(pk, m, s) },
+}
+
+function headerString_(value) {
+  return typeof value === 'string' ? value : undefined
+}
 
 // The two ML-DSA parameter sets a PQ key can be, named as the contract's
 // `algorithm` field names them. The KEY decides: its length says which set it
@@ -70,7 +129,7 @@ export function createSigner(opts) {
   if (!opts || typeof opts !== 'object') {
     throw new TypeError('createSigner: opts must be an object')
   }
-  const { hmacSecret, pqSecretKey, pqKid } = opts
+  const { hmacSecret, pqSecretKey, pqKid, pqPublicKey, envelope: envelopeVersion = 'v1' } = opts
   if (!hmacSecret && !pqSecretKey) {
     throw new TypeError('createSigner: at least one of { hmacSecret, pqSecretKey } is required')
   }
@@ -80,19 +139,29 @@ export function createSigner(opts) {
   if (pqKid && typeof pqKid !== 'string') {
     throw new TypeError('createSigner: pqKid must be a string')
   }
+  if (envelopeVersion !== 'v1' && envelopeVersion !== 'v2') {
+    throw new TypeError(`createSigner: envelope must be 'v1' or 'v2' (got ${JSON.stringify(envelopeVersion)})`)
+  }
   const pqAlgorithm = pqSecretKey ? pqSetOf(pqSecretKey, 'secretKeyBytes') : undefined
   if (pqSecretKey && pqAlgorithm === null) {
     throw new TypeError(
       `createSigner: pqSecretKey must be an ML-DSA-65 (4032-byte) or ML-DSA-87 (4896-byte) secret key (got ${pqSecretKey.length})`,
     )
   }
+  if (pqPublicKey !== undefined) {
+    if (!pqSecretKey) throw new TypeError('createSigner: pqPublicKey describes pqSecretKey, which was not provided')
+    checkSignerKeyPair_(pqSecretKey, pqAlgorithm, normalisePubKey_(pqPublicKey, 'pqPublicKey', 'createSigner'), pqKid)
+  }
   return {
     pqKid,
     pqAlgorithm,
-    sign(rawBody, { event, deliveryId } = {}) {
+    envelope: envelopeVersion,
+    sign(rawBody, { event, deliveryId, context = 'webhook' } = {}) {
       if (rawBody === undefined || rawBody === null) {
         throw new TypeError('signer.sign: rawBody is required')
       }
+      checkContext_(context, 'signer.sign')
+      if (envelopeVersion === 'v2') return signV2_(rawBody, event, deliveryId, context)
       // Upstream `signDelivery` always calls pqSign(), so it crashes when no
       // pqSecretKey is configured. Use it only in the dual-sig case; otherwise
       // build the headers here from the lower-level helpers. Its pqSign is
@@ -116,6 +185,50 @@ export function createSigner(opts) {
       if (deliveryId) headers['X-KXCO-Delivery'] = deliveryId
       return headers
     },
+  }
+
+  function signV2_(rawBody, event, deliveryId, context) {
+    for (const [name, value] of [['event', event], ['deliveryId', deliveryId]]) {
+      if (value === undefined || value === null || value === '') continue
+      if (typeof value !== 'string' || !FIELD_RE.test(value)) {
+        throw new TypeError(`signer.sign: ${name} must be a string of printable ASCII characters (0x20 to 0x7E)`)
+      }
+    }
+    const ts = Math.floor(Date.now() / 1000).toString()
+    const message = envelopeV2_(context, ts, event || '', deliveryId || '', rawBody)
+    const headers = {
+      'Content-Type':     'application/json',
+      'X-KXCO-Timestamp': ts,
+      [ENVELOPE_HEADER]:  'v2',
+    }
+    if (hmacSecret) headers['X-KXCO-Signature'] = 'sha256=' + hmacHexBytes_(hmacSecret, message)
+    if (pqSecretKey) {
+      const set = PQ_SIGNERS[pqAlgorithm]
+      headers['X-KXCO-PQ-Signature'] = set.prefix + set.sign(pqSecretKey, message)
+      headers['X-KXCO-PQ-Kid']       = pqKid
+    }
+    if (event)      headers['X-KXCO-Event']    = event
+    if (deliveryId) headers['X-KXCO-Delivery'] = deliveryId
+    return headers
+  }
+}
+
+// A signer that is given its public key checks that the key and pqKid agree,
+// and that the public key belongs to the secret key: an ML-DSA secret key
+// carries tr = SHAKE256(publicKey, 64 bytes) at bytes 64..128 (FIPS 204,
+// skEncode), so the pair is checked without signing anything.
+function checkSignerKeyPair_(secretKey, algorithm, publicKey, kid) {
+  const keySet = pqSetOf(publicKey, 'publicKeyBytes')
+  if (keySet !== algorithm) {
+    throw new TypeError(`createSigner: pqPublicKey is an ${keySet} key but pqSecretKey is ${algorithm}`)
+  }
+  const tr = createHash('shake256', { outputLength: 64 }).update(publicKey).digest()
+  if (!timingSafeEqual(tr, Buffer.from(secretKey.subarray(64, 128)))) {
+    throw new TypeError('createSigner: pqPublicKey does not match pqSecretKey')
+  }
+  const fp = fingerprint(publicKey)
+  if (fp !== kid) {
+    throw new TypeError(`createSigner: pqKid ${kid} is not the fingerprint of pqPublicKey (${fp})`)
   }
 }
 
@@ -168,7 +281,12 @@ export function createVerifier(opts) {
     pqAlgorithm,
     windowSeconds = 300,
     required = 'both',
+    envelope: envelopePolicy = 'any',
   } = opts
+
+  if (envelopePolicy !== 'any' && envelopePolicy !== 'v2') {
+    throw new TypeError(`createVerifier: envelope must be 'any' or 'v2' (got ${JSON.stringify(envelopePolicy)})`)
+  }
 
   if (!['hmac', 'pq', 'both', 'either'].includes(required)) {
     throw new TypeError(`createVerifier: required must be one of 'hmac' | 'pq' | 'both' | 'either' (got ${JSON.stringify(required)})`)
@@ -205,6 +323,7 @@ export function createVerifier(opts) {
   const pqPublicKeySet = pqPublicKeyBytes
     ? checkAlgorithm_(pqAlgorithm, pqPublicKeyBytes, 'pqAlgorithm', 'pqPublicKey')
     : undefined
+  if (pqPublicKeyBytes) checkKidIsFingerprint_(pinnedKid, pqPublicKeyBytes, 'pinnedKid', 'pqPublicKey')
 
   // Build the multi-key keystore if pinnedKids[] was provided. Map<kid, bytes>.
   let pqKeystore
@@ -223,6 +342,7 @@ export function createVerifier(opts) {
       }
       const bytes = normalisePubKey_(entry.publicKey, `pinnedKids[${entry.kid}].publicKey`)
       const set = checkAlgorithm_(entry.algorithm, bytes, `pinnedKids[${entry.kid}].algorithm`, `pinnedKids[${entry.kid}].publicKey`)
+      checkKidIsFingerprint_(entry.kid, bytes, `pinnedKids[${entry.kid}].kid`, `pinnedKids[${entry.kid}].publicKey`)
       pqKeystore.set(entry.kid, { bytes, set })
     }
     firstKidEntry = { kid: pinnedKids[0].kid, ...pqKeystore.get(pinnedKids[0].kid) }
@@ -230,8 +350,18 @@ export function createVerifier(opts) {
 
   return {
     required,
-    verify(headers, rawBody) {
+    envelope: envelopePolicy,
+    verify(headers, rawBody, { context = 'webhook' } = {}) {
+      checkContext_(context, 'verifier.verify')
       const lower = normaliseHeaders_(headers)
+
+      // Which envelope the message claims. No header is v1; "v2" is v2;
+      // anything else is refused before any signature is checked.
+      const envelopeHeader = headerString_(lower['x-kxco-envelope'])
+      const refused = (reason, envelope) =>
+        ({ hmacOk: false, pqOk: false, timestampOk: false, kidOk: false, ok: false, reason, envelope })
+      if (envelopeHeader !== undefined && envelopeHeader !== 'v2') return refused('envelope_unsupported')
+      if (envelopeHeader === undefined && envelopePolicy === 'v2') return refused('envelope_v1_refused', 'v1')
 
       // Resolve which PQ key (if any) to verify against this delivery.
       let effPubKey   = pqPublicKeyBytes
@@ -260,6 +390,13 @@ export function createVerifier(opts) {
       // The upstream verifier checks the HMAC, the timestamp and the kid, and
       // the ML-DSA-65 signature. An ML-DSA-87 key is kept away from its
       // ML-DSA-65 check and verified here, under the same conditions.
+      if (envelopeHeader === 'v2') {
+        const r = verifyV2_(lower, rawBody, context, effPubKey, effSet, effPinned)
+        const out = { ...r, ...applyPolicy_(r, required, lower), envelope: 'v2' }
+        if (resolvedKid) out.resolvedKid = resolvedKid
+        return out
+      }
+
       const is87 = effSet === 'ml-dsa-87'
       const r = verifyDelivery({
         headers:      lower,
@@ -275,29 +412,67 @@ export function createVerifier(opts) {
           verifyPq87(effPubKey, lower['x-kxco-timestamp'], rawBody, sigPq)
       }
       const verdict = applyPolicy_(r, required, lower)
-      const out = { ...r, ...verdict }
+      const out = { ...r, ...verdict, envelope: 'v1' }
       if (resolvedKid) out.resolvedKid = resolvedKid
       return out
     },
   }
+
+  // Envelope v2: the same four checks as v1, over the v2 message. The HMAC
+  // must carry its `sha256=` prefix and the PQ signature the prefix of the
+  // key's set; neither has a bare form in v2.
+  function verifyV2_(lower, rawBody, context, pubKey, set, expectedKid) {
+    const ts      = headerString_(lower['x-kxco-timestamp'])
+    const sigHmac = headerString_(lower['x-kxco-signature'])
+    const sigPq   = headerString_(lower['x-kxco-pq-signature'])
+    const kid     = headerString_(lower['x-kxco-pq-kid'])
+    const event   = lower['x-kxco-event'] === undefined ? '' : headerString_(lower['x-kxco-event'])
+    const dlv     = lower['x-kxco-delivery'] === undefined ? '' : headerString_(lower['x-kxco-delivery'])
+
+    const tsNum = typeof ts === 'string' && /^[0-9]+$/.test(ts) ? parseInt(ts, 10) : NaN
+    const timestampOk = Number.isFinite(tsNum) && Math.abs(Date.now() / 1000 - tsNum) <= windowSeconds
+    const kidOk = expectedKid ? kid === expectedKid : true
+    const fieldsOk = typeof event === 'string' && typeof dlv === 'string' && FIELD_RE.test(event) && FIELD_RE.test(dlv)
+    if (!timestampOk || !fieldsOk) return { hmacOk: false, pqOk: false, timestampOk, kidOk }
+
+    const message = envelopeV2_(context, ts, event, dlv, rawBody)
+    const hmacOk = Boolean(hmacSecret && sigHmac) &&
+      constantTimeStringEquals_('sha256=' + hmacHexBytes_(hmacSecret, message), sigHmac)
+    let pqOk = false
+    if (pubKey && sigPq && kidOk) {
+      const pq = PQ_SIGNERS[set]
+      pqOk = sigPq.startsWith(pq.prefix) && pq.verify(pubKey, message, sigPq.slice(pq.prefix.length))
+    }
+    return { hmacOk, pqOk, timestampOk, kidOk }
+  }
 }
 
-function normalisePubKey_(pubKey, fieldName) {
+// The kid is defined as the first 8 bytes of SHA-256(publicKey). A pin that
+// disagrees with the key it is pinned to would report a kid the key does not
+// have, so it is refused when the verifier is built.
+function checkKidIsFingerprint_(kid, keyBytes, kidField, keyField) {
+  const fp = fingerprint(keyBytes)
+  if (kid !== fp) {
+    throw new TypeError(`createVerifier: ${kidField} ${kid} is not the fingerprint of ${keyField} (${fp})`)
+  }
+}
+
+function normalisePubKey_(pubKey, fieldName, who = 'createVerifier') {
   const sizes = (unit, scale) =>
     `${PQ_SETS['ml-dsa-65'].publicKeyBytes * scale} ${unit} (ML-DSA-65) or ${PQ_SETS['ml-dsa-87'].publicKeyBytes * scale} ${unit} (ML-DSA-87)`
   if (typeof pubKey === 'string') {
     if (!/^[0-9a-f]+$/i.test(pubKey) || pqSetOf({ length: pubKey.length / 2 }, 'publicKeyBytes') === null) {
-      throw new TypeError(`createVerifier: ${fieldName} hex must be ${sizes('chars', 2)} (got ${pubKey.length})`)
+      throw new TypeError(`${who}: ${fieldName} hex must be ${sizes('chars', 2)} (got ${pubKey.length})`)
     }
     return Buffer.from(pubKey, 'hex')
   }
   if (pubKey instanceof Uint8Array || Buffer.isBuffer(pubKey)) {
     if (pqSetOf(pubKey, 'publicKeyBytes') === null) {
-      throw new TypeError(`createVerifier: ${fieldName} must be ${sizes('bytes', 1)} (got ${pubKey.length})`)
+      throw new TypeError(`${who}: ${fieldName} must be ${sizes('bytes', 1)} (got ${pubKey.length})`)
     }
     return pubKey
   }
-  throw new TypeError(`createVerifier: ${fieldName} must be a hex string, Buffer, or Uint8Array`)
+  throw new TypeError(`${who}: ${fieldName} must be a hex string, Buffer, or Uint8Array`)
 }
 
 // The key decides its set. A stated `algorithm`, the contract's field, is

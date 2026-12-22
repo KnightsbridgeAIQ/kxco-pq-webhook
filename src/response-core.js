@@ -2,7 +2,10 @@
 //
 // Reuses the existing `createSigner` builder — same wire format as outbound
 // webhook signing. The signed envelope is `${timestamp}.${responseBody}`,
-// matching the canonical webhook contract verbatim. A receiver who can verify
+// matching the canonical webhook contract verbatim. With envelope v2 (`createSigner({ envelope: 'v2' })`)
+// the signed bytes also carry the context "response", so a signed response
+// cannot be replayed as a webhook delivery; verifiedFetch verifies under that
+// context. A receiver who can verify
 // an inbound webhook from this platform can verify a signed API response from
 // the same platform with no code change.
 //
@@ -39,7 +42,10 @@ export function signResponse(signer, body, opts = {}) {
     : (typeof body === 'string' || Buffer.isBuffer(body) || body instanceof Uint8Array)
       ? body
       : JSON.stringify(body)
-  return signer.sign(normalised, opts)
+  // A response is signed under the "response" context. With envelope v2 that
+  // keeps a signed response from verifying as a webhook delivery, and the
+  // reverse; with v1 the context is not part of the signed bytes.
+  return signer.sign(normalised, { ...opts, context: 'response' })
 }
 
 /**

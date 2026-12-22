@@ -83,7 +83,9 @@ export async function verifiedFetch(url, init, opts) {
   // can still call .json() / .text() on.
   const rawBody = await res.text()
 
-  const kxcoResponse = opts.verifier.verify(res.headers, rawBody)
+  // Verified as a response: under envelope v2 a webhook signature does not
+  // verify here, nor a response signature as a webhook.
+  const kxcoResponse = opts.verifier.verify(res.headers, rawBody, { context: 'response' })
 
   if (!kxcoResponse.ok && !opts.permissive) {
     throw new KxcoResponseError(
