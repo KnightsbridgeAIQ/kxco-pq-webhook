@@ -18,6 +18,7 @@ export interface SignerOpts {
   hmacSecret?: string | Buffer
   /** ML-DSA-65 (4032 bytes) or ML-DSA-87 (4896 bytes). Its length decides the header form. */
   pqSecretKey?: Buffer | Uint8Array
+  /** Fingerprint of pqSecretKey's public key. Required with pqSecretKey; any other value is refused. */
   pqKid?: string
   /**
    * The matching public key, raw or hex. Optional. When given, the signer

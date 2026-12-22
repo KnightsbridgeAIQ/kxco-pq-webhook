@@ -1,4 +1,4 @@
-// Regression tests for 1.5.0.
+// Regression tests for 1.5.0 and 1.5.1.
 //
 //   - The Fastify plugins honour their `prefix` option.
 //   - Envelope v2 binds the event, the delivery id and a context ("webhook" or
@@ -201,6 +201,21 @@ test('kid pin: a signer given its public key checks pqKid and the key pair', () 
   assert.doesNotThrow(() => createSigner({ pqSecretKey: K65.secretKey, pqPublicKey: K65.publicKey, pqKid: KID65 }))
   assert.throws(() => createSigner({ pqSecretKey: OTHER.secretKey, pqPublicKey: OTHER.publicKey, pqKid: KID87 }), /pqKid/)
   assert.throws(() => createSigner({ pqSecretKey: OTHER.secretKey, pqPublicKey: K87.publicKey, pqKid: KID87 }), /does not match pqSecretKey/)
+})
+
+// Reported in the re-test of KXCO-SEC-2026-001: without pqPublicKey the signer
+// took any pqKid. It now recomputes the public key from the secret key.
+test('kid pin: a signer without its public key still refuses a pqKid that is not its fingerprint', () => {
+  assert.doesNotThrow(() => createSigner({ pqSecretKey: K87.secretKey, pqKid: KID87 }))
+  assert.doesNotThrow(() => createSigner({ pqSecretKey: K65.secretKey, pqKid: KID65, hmacSecret: HMAC }))
+  assert.throws(() => createSigner({ pqSecretKey: OTHER.secretKey, pqKid: KID87 }), /pqKid [0-9a-f]{16} is not the fingerprint/)
+  assert.throws(() => createSigner({ pqSecretKey: K65.secretKey, pqKid: KID87 }), /is not the fingerprint/)
+  assert.throws(() => createSigner({ pqSecretKey: K87.secretKey, pqKid: 'ffffffffffffffff' }), /is not the fingerprint/)
+  assert.throws(() => createSigner({ pqSecretKey: K87.secretKey, pqKid: 'ffffffffffffffff', envelope: 'v2' }), /is not the fingerprint/)
+  // A correct signer's header names its own key, and that key verifies it.
+  const h = createSigner({ pqSecretKey: K87.secretKey, pqKid: KID87 }).sign(BODY)
+  assert.equal(h['X-KXCO-PQ-Kid'], KID87)
+  assert.equal(createVerifier({ pqPublicKey: K87.publicKey, pinnedKid: KID87, required: 'pq' }).verify(h, BODY).ok, true)
 })
 
 // Shared with kxco-post-quantum and kxco-pq-verifiers (vectors.json section
