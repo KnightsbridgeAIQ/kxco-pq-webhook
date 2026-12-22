@@ -28,19 +28,58 @@
 
 import { signResponse, isStreamingBody } from './response-core.js'
 
+// ── prefix ───────────────────────────────────────────────────────────────────
+//
+// Both plugins set `skip-override`, so their hooks attach to the scope they are
+// registered in, and Fastify's own `prefix` handling (which prefixes routes
+// declared INSIDE a plugin) does not apply. The `prefix` option is honoured
+// here instead, by checking each request against it.
+//
+// A request is "under" the prefix when its path is the prefix or continues it
+// with "/". Two spellings of the path are available: the route pattern the
+// router matched (`request.routeOptions.url`) and the path as requested. They
+// can disagree, for example under `caseSensitive: false` or a wildcard route,
+// so each plugin uses them in the direction that fails safe:
+//
+//   - the verifier checks a request when EITHER is under the prefix, so a
+//     request cannot reach a prefixed route unverified by spelling it
+//     differently;
+//   - the response signer signs only when BOTH are, so a route outside the
+//     prefix is never signed.
+//
+// Without `prefix` the plugins apply to every route in their scope, as before.
+// To scope the raw-body content-type parser as well, register the plugin
+// inside an encapsulated child (`app.register(async (child) => { ... })`):
+// Fastify content-type parsers follow encapsulation, not paths.
+
+function prefixScope_(prefix, where) {
+  if (prefix === undefined) return null
+  if (typeof prefix !== 'string' || !prefix.startsWith('/')) {
+    throw new TypeError(`${where}: opts.prefix must be a path starting with "/" (got ${JSON.stringify(prefix)})`)
+  }
+  const p = prefix.replace(/\/+$/, '')
+  if (p === '') return null           // "/" covers everything
+  const under = (path) => typeof path === 'string' && (path === p || path.startsWith(`${p}/`))
+  return {
+    routeUnder: (request) => under(request.routeOptions?.url ?? request.routerPath),
+    pathUnder:  (request) => under(typeof request.url === 'string' ? request.url.split('?')[0] : undefined),
+  }
+}
+
 /**
  * @typedef {import('./builders.js').Verifier} Verifier
  * @typedef {import('./builders.js').Signer}   Signer
  *
  * @typedef {Object} FastifyPluginOpts
  * @property {Verifier} verifier
- * @property {string}   [prefix]            — restrict plugin to a route prefix (default: applies to all routes)
+ * @property {string}   [prefix]            — verify only requests under this path prefix (default: every route in scope)
  * @property {boolean}  [throwOnFail=false] — if true, don't 401; let the handler decide
  *
  * @typedef {Object} FastifyResponseSignerOpts
  * @property {Signer}  signer
  * @property {string}  [event]
  * @property {boolean} [strict=false]
+ * @property {string}  [prefix]  — sign only responses on routes under this path prefix (default: every route in scope)
  */
 
 /**
@@ -50,10 +89,11 @@ import { signResponse, isStreamingBody } from './response-core.js'
  * @param {FastifyPluginOpts} opts
  */
 async function pqWebhookPlugin(fastify, opts) {
-  const { verifier, throwOnFail = false } = opts || {}
+  const { verifier, throwOnFail = false, prefix } = opts || {}
   if (!verifier || typeof verifier.verify !== 'function') {
     throw new TypeError('pqWebhook (fastify): opts.verifier must be a built verifier (use createVerifier)')
   }
+  const scope = prefixScope_(prefix, 'pqWebhook (fastify)')
 
   // Capture raw bytes — required so the signature has the exact body to verify.
   fastify.addContentTypeParser('*', { parseAs: 'buffer' }, (req, body, done) => {
@@ -61,6 +101,7 @@ async function pqWebhookPlugin(fastify, opts) {
   })
 
   fastify.addHook('preHandler', async (request, reply) => {
+    if (scope && !scope.routeUnder(request) && !scope.pathUnder(request)) return
     const rawBody = request.body
     const body = Buffer.isBuffer(rawBody) || typeof rawBody === 'string'
       ? rawBody
@@ -90,7 +131,7 @@ export default pqWebhookPlugin
  * signs `${ts}.${payload}` and attaches `X-KXCO-Timestamp` /
  * `X-KXCO-PQ-Signature` / `X-KXCO-PQ-Kid` (and `X-KXCO-Signature` if HMAC
  * is configured) headers to every response on routes within the plugin
- * scope.
+ * scope, or, with `prefix`, only on routes under that path.
  *
  *   await app.register(pqResponseSignerPlugin, { signer, prefix: '/api' })
  *
@@ -101,9 +142,11 @@ export async function pqResponseSignerPlugin(fastify, opts) {
   if (!opts || !opts.signer || typeof opts.signer.sign !== 'function') {
     throw new TypeError('pqResponseSigner (fastify): opts.signer must be a built signer (use createSigner)')
   }
-  const { signer, event, strict = false } = opts
+  const { signer, event, strict = false, prefix } = opts
+  const scope = prefixScope_(prefix, 'pqResponseSigner (fastify)')
 
   fastify.addHook('onSend', async (request, reply, payload) => {
+    if (scope && !(scope.routeUnder(request) && scope.pathUnder(request))) return payload
     if (isStreamingBody(payload)) {
       if (strict) throw new Error('pqResponseSigner: streaming response body cannot be signed (set strict:false to send unsigned)')
       return payload

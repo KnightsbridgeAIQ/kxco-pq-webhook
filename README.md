@@ -150,6 +150,8 @@ app.post('/webhooks/incoming', async (req) => ({
 
 With Fastify's built-in JSON and text parsers removed, the plugin's raw-body parser takes every request, so the verifier checks the bytes that were signed and `req.body` arrives as a Buffer.
 
+Pass `prefix` to verify only requests under a path, for example `{ verifier, prefix: '/webhooks' }`. The plugin verifies a request when either its matched route or its requested path is under the prefix, so another spelling of a prefixed path is still verified. The raw-body parser is registered wherever the plugin is; to scope it as well, register the plugin and its routes inside an encapsulated child, `app.register(async (child) => { ... })`.
+
 ### Hono
 
 ```js
@@ -388,6 +390,21 @@ app.post('/api/order',
 ```
 
 The same pattern is available for Fastify (`pqResponseSignerPlugin`), Hono (`pqResponseSigner`), Cloudflare Workers (`withPqResponseSigning`), and Vercel Node Functions (`pqResponseSigner`).
+
+The Fastify plugin applies to every route in the scope it is registered in. Pass `prefix` to sign only routes under a path, `{ signer, prefix: '/api' }`; a response is signed only when both its matched route and its requested path are under the prefix.
+
+### Envelope v2
+
+By default the signatures cover `${timestamp}.${body}` (envelope v1), and `X-KXCO-Event` and `X-KXCO-Delivery` are not signed. `createSigner({ ..., envelope: 'v2' })` also signs the event, the delivery id and whether the message is a webhook delivery or an API response, and sends `X-KXCO-Envelope: v2`:
+
+```js
+const signer   = createSigner({ hmacSecret, pqSecretKey, pqKid, envelope: 'v2' })
+const verifier = createVerifier({ hmacSecret, pqPublicKey, pinnedKid, envelope: 'v2' })  // refuse v1
+```
+
+Verifiers accept v1 and v2 by default, so upgrade receivers first, then switch senders to v2, then set receivers to `envelope: 'v2'`. With v2, a signed API response does not verify as a webhook delivery and the reverse. The byte layout is in [docs/webhook-contract.md](./docs/webhook-contract.md#envelope-v2-added-in-kxco-post-quantum-webhook-150-and-kxco-post-quantum-1160).
+
+A `pinnedKid` (or a `pinnedKids` entry's `kid`) must be the fingerprint of the key it is pinned to; `createVerifier` throws if it is not. A signer can be given `pqPublicKey` to check its own key pair and `pqKid` when it is built.
 
 Mount response-signing middleware on routes that return a complete body, and keep streaming routes (SSE, chunked transfer) on routes without it. The middleware buffers the full body to compute the signature envelope.
 

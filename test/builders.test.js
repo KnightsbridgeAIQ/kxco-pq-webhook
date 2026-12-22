@@ -152,8 +152,10 @@ test('tampered body fails the signatures', () => {
 })
 
 test('wrong kid header → kid_mismatch', () => {
-  const signer   = createSigner({ hmacSecret: HMAC, pqSecretKey: KP.secretKey, pqKid: KID })
-  const verifier = createVerifier({ hmacSecret: HMAC, pqPublicKey: KP.publicKey, pinnedKid: 'ffffffffffffffff', required: 'both' })
+  // The verifier's pin is its key's fingerprint (a pin that is not is refused
+  // when the verifier is built); the delivery names a different kid.
+  const signer   = createSigner({ hmacSecret: HMAC, pqSecretKey: KP.secretKey, pqKid: 'ffffffffffffffff' })
+  const verifier = createVerifier({ hmacSecret: HMAC, pqPublicKey: KP.publicKey, pinnedKid: KID, required: 'both' })
   const headers  = signer.sign('{"a":1}')
   const r = verifier.verify(headers, '{"a":1}')
   assert.equal(r.ok, false)

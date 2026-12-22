@@ -20,9 +20,10 @@ ${X-KXCO-Timestamp}.${raw request body}
 | `X-KXCO-Timestamp` | yes | Decimal Unix seconds | Receivers reject when more than `windowSeconds` (default 300) skew from current time |
 | `X-KXCO-Signature` | optional* | `sha256=<64-hex-char>` | HMAC-SHA-256 over the envelope, hex-encoded, with mandatory `sha256=` prefix |
 | `X-KXCO-PQ-Signature` | optional* | `ml-dsa-65=<6618-hex-char>` or `ml-dsa-87=<9254-hex-char>` | ML-DSA (NIST FIPS 204) signature over the envelope, hex-encoded, with a mandatory prefix naming the parameter set: `ml-dsa-65=` for an ML-DSA-65 key, `ml-dsa-87=` for an ML-DSA-87 key. The signing key decides which |
-| `X-KXCO-PQ-Kid` | yes-if-PQ | 16 hex chars | First 8 bytes of SHA-256(rawPublicKeyBytes). Receivers pin and reject mismatched kid |
-| `X-KXCO-Event` | optional | string | Sender-defined event name, e.g. `invoice.paid` |
-| `X-KXCO-Delivery` | optional | string | Idempotency id / trace id for the sender's outbound system |
+| `X-KXCO-PQ-Kid` | yes-if-PQ | 16 hex chars | First 8 bytes of SHA-256(rawPublicKeyBytes). Receivers pin and reject mismatched kid. A pinned kid must be the fingerprint of the pinned key; `createVerifier` refuses one that is not |
+| `X-KXCO-Event` | optional | string | Sender-defined event name, e.g. `invoice.paid`. Not signed in v1; signed in envelope v2 |
+| `X-KXCO-Delivery` | optional | string | Idempotency id / trace id for the sender's outbound system. Not signed in v1; signed in envelope v2 |
+| `X-KXCO-Envelope` | v2 only | `v2` | Marks an envelope v2 message. Absent means v1 |
 
 \* At least one of `X-KXCO-Signature` / `X-KXCO-PQ-Signature` must be present. Receivers declare which they require via the `required` policy.
 
@@ -79,11 +80,56 @@ kid:
 
 Reference signers: `kxco-post-quantum/src/webhook.js`. Reference verifier: `kxco-verify` on npm, which can verify any envelope this contract emits.
 
+## Envelope v2 (added in kxco-post-quantum-webhook 1.5.0 and kxco-post-quantum 1.16.0)
+
+This section is **additive and opt-in**. A sender that does not ask for v2 sends exactly the v1 messages described above, and every existing receiver keeps verifying them.
+
+In v1, `X-KXCO-Event` and `X-KXCO-Delivery` are sent beside the signatures but are not covered by them, and a signed webhook and a signed API response (see "Symmetric usage" below) cover the same bytes. Envelope v2 covers both headers and the kind of message.
+
+### Signed bytes
+
+A v2 message carries `X-KXCO-Envelope: v2`. Both signatures cover the UTF-8 bytes:
+
+```
+"kxco-v2" LF context LF timestamp LF event LF deliveryId LF rawBody
+```
+
+where LF is the byte `0x0A`, and:
+
+| Field | Value |
+|---|---|
+| `context` | `webhook` for a webhook delivery, `response` for a signed API response |
+| `timestamp` | `X-KXCO-Timestamp`, decimal Unix seconds |
+| `event` | `X-KXCO-Event`, or the empty string when absent |
+| `deliveryId` | `X-KXCO-Delivery`, or the empty string when absent |
+| `rawBody` | the exact body bytes, as in v1 |
+
+`event` and `deliveryId` must be printable ASCII (`0x20` to `0x7E`), so neither can contain LF. Senders refuse other values; receivers fail the message. `X-KXCO-Signature` must carry `sha256=` and `X-KXCO-PQ-Signature` the prefix of the key's set; v2 has no bare-hex form. `Content-Type` is not signed, because proxies rewrite it.
+
+### Receiving
+
+- No `X-KXCO-Envelope` header: v1. `X-KXCO-Envelope: v2`: v2. Any other value: refused (`envelope_unsupported`).
+- Each envelope verifies only as itself. A v1 signature relabelled `v2`, or a v2 signature with the header removed, fails.
+- The receiver decides the context; it is not read from the message. `createVerifier().verify(headers, body)` checks `webhook`, and `verifiedFetch` checks `response`, so a signed response never verifies as a delivery or the reverse.
+- `createVerifier({ envelope: 'v2' })` refuses v1 messages (`envelope_v1_refused`). The default, `'any'`, takes both, so receivers can upgrade before their senders do.
+
+Changing the event or the delivery id of a v2 delivery breaks both signatures, so a receiver that de-duplicates on `X-KXCO-Delivery`, or routes on `X-KXCO-Event`, can rely on them. A v2 delivery can still be replayed unchanged inside the window; de-duplicate on `X-KXCO-Delivery` to stop that.
+
+### Migration
+
+1. Upgrade receivers. Their default (`envelope: 'any'`) accepts v1 and v2.
+2. Switch senders to `createSigner({ envelope: 'v2' })` (or `signDelivery({ envelope: 'v2' })` in kxco-post-quantum).
+3. Once a receiver sees only v2 from a sender, set `createVerifier({ envelope: 'v2' })`. Until then, an attacker who can obtain a v1 signature can still use it, so the protection holds only from this step.
+
+The Go, Python and Rust verifiers in kxco-pq-verifiers implement v2 from 1.3.0 and share its test vectors (`vectors/vectors.json`, section `webhook_envelope_v2`; the same file is `test/fixtures/envelope-v2-vectors.json` here).
+
+The default signer envelope stays v1 for the rest of `1.x`. Making v2 the default is a breaking change for receivers that have not upgraded, so it is planned for the next major version.
+
 ## Wire-format compatibility
 
 This contract is stable across `kxco-post-quantum` `1.x` and `kxco-post-quantum-webhook` `0.x` / `1.x`. Breaking changes (new mandatory headers, signature-prefix changes, envelope format changes) will only land in a major version bump on both sides and are out of scope until at least 2027.
 
-A signature produced by `kxco-post-quantum` `1.0.3` and verified by any future verifier must continue to verify; the contract is forward-compatible by design.
+A signature produced by `kxco-post-quantum` `1.0.3` and verified by any future verifier must continue to verify; the contract is forward-compatible by design. Envelope v2 (above) is opt-in for senders, and a receiver set to refuse v1 (`envelope: 'v2'`) has chosen to stop accepting v1 signatures.
 
 ## Symmetric usage — webhook AND API response signing
 
@@ -93,6 +139,8 @@ As of `kxco-post-quantum-webhook@0.2.0` this same wire format is used for **two*
 2. **Outbound API response signing** — server produces an HTTP response with the same `X-KXCO-*` headers; caller verifies before reading the body.
 
 The envelope (`${X-KXCO-Timestamp}.${raw body}`), header set, kid system, signing primitive, and `required` policy are identical. A receiver that can verify a webhook delivery from a platform can verify the same platform's signed API responses with zero additional code — pass the same `Verifier` instance to both `verifyDelivery()` and `verifiedFetch()`.
+
+Under envelope v1 a signed response and a webhook delivery cover the same bytes, so a receiver that trusts a platform's key for webhooks would also accept that platform's signed responses as deliveries. Use envelope v2 on both, and set receivers to `envelope: 'v2'`, to keep the two apart: v2 signs the context, and `verifiedFetch` checks `response` where a webhook verifier checks `webhook`.
 
 The same `X-KXCO-PQ-Kid` resolves the same way in both contexts. Implementors in other languages building against this contract should ship one verifier that handles both, not two.
 

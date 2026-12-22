@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 (Unreleased)
+
+Security hardening. Behaviour changes and an opt-in wire-format addition, so this is a minor release. Thanks to iblitzc0de for reporting these issues responsibly.
+
+- **The Fastify plugins honour `prefix`.** `pqWebhookPlugin` verifies only requests under `prefix`, and `pqResponseSignerPlugin` signs only responses on routes under it. Both plugins set `skip-override`, so Fastify's own `prefix` handling never applied and the option was ignored: the hooks ran on every route in the scope. The verifier checks a request when either its matched route pattern or its requested path is under the prefix, so a prefixed route reached by another spelling (case, trailing or duplicate slashes, percent-encoding) is still verified. The signer signs only when both are. A `prefix` that is not a string starting with `/` is refused when the plugin is registered.
+- **Envelope v2 (opt-in).** `createSigner({ envelope: 'v2' })` signs `"kxco-v2\n" + context + "\n" + timestamp + "\n" + event + "\n" + deliveryId + "\n" + body` and sends `X-KXCO-Envelope: v2`, so `X-KXCO-Event` and `X-KXCO-Delivery` are covered by both signatures, and `context` (`webhook` or `response`) keeps a signed API response from verifying as a webhook delivery. Under v2, event and delivery id must be printable ASCII. `signResponse` and every response-signing adapter sign under `response`; `verifiedFetch` verifies under `response`; `verifier.verify(headers, body, { context })` takes the context, `webhook` by default. `createVerifier({ envelope: 'v2' })` refuses v1 messages (`reason: 'envelope_v1_refused'`); an unknown `X-KXCO-Envelope` value is `envelope_unsupported`. The result carries `envelope`. `ENVELOPE_HEADER` is exported. Signers still default to v1 and verifiers to accepting both, so nothing changes until a sender opts in; see `docs/webhook-contract.md` for the format and the migration order. The format is shared with kxco-post-quantum 1.16.0 and kxco-pq-verifiers 1.3.0, with common vectors in `test/fixtures/envelope-v2-vectors.json`.
+- **A pinned kid must be its key's fingerprint.** `createVerifier` throws when `pinnedKid` is not the fingerprint of `pqPublicKey`, or a `pinnedKids` entry's `kid` is not the fingerprint of its `publicKey`. Before, such a pin was accepted and reported as `kidOk` / `resolvedKid`. `createSigner` takes an optional `pqPublicKey`; when given, it checks that the key belongs to `pqSecretKey` and that `pqKid` is its fingerprint.
+- **Tests.** `test/hardening.test.js` adds 14 tests, including the shared v2 vectors. Two existing tests that relied on a pin which was not its key's fingerprint now name the other kid in the delivery instead.
+
+
 ## 1.4.1 (2026-10-29)
 
 Dependencies. No source file changed and the API is the same.
