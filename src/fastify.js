@@ -57,7 +57,8 @@ function prefixScope_(prefix, where) {
   if (typeof prefix !== 'string' || !prefix.startsWith('/')) {
     throw new TypeError(`${where}: opts.prefix must be a path starting with "/" (got ${JSON.stringify(prefix)})`)
   }
-  const p = prefix.replace(/\/+$/, '')
+  let p = prefix
+  while (p.endsWith('/')) p = p.slice(0, -1)   // trailing slashes, without a regex
   if (p === '') return null           // "/" covers everything
   const under = (path) => typeof path === 'string' && (path === p || path.startsWith(`${p}/`))
   return {
