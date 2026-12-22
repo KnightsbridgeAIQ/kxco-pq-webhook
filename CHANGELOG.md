@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1 (2026-12-23)
+
+Security hardening. Thanks to iblitzc0de, who found this while re-testing the 1.5.0 fixes.
+
+- **A signer refuses a pqKid that is not its key's fingerprint.** `createSigner` checked `pqKid` only when the optional `pqPublicKey` was given, so a signer built with a secret key and the wrong kid signed anyway and sent that kid in `X-KXCO-PQ-Kid`. It now recomputes the public key from `pqSecretKey` and throws when `pqKid` is not its fingerprint, the same rule `createVerifier` applies to a pinned kid since 1.5.0. A signer that was already configured correctly is unaffected; one with a wrong kid now fails when it is built instead of sending deliveries that name a key that did not sign them.
+- **Tests.** `test/hardening.test.js` adds a test for the check. Two existing tests that built a signer with another key's kid now change the kid header after signing.
+
+
 ## 1.5.0 (2026-12-22)
 
 Security hardening. Behaviour changes and an opt-in wire-format addition, so this is a minor release. Thanks to iblitzc0de for reporting these issues responsibly.

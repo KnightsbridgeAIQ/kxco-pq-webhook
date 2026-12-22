@@ -111,7 +111,7 @@ function verifyPq87(publicKey, timestamp, rawBody, sigHeader) {
  * @typedef {Object} SignerOpts
  * @property {string|Buffer}     [hmacSecret]   — shared HMAC-SHA-256 secret
  * @property {Buffer|Uint8Array} [pqSecretKey]  raw ML-DSA-65 (4032-byte) or ML-DSA-87 (4896-byte) secret key; its length decides the header form
- * @property {string}            [pqKid]        — fingerprint of the matching pubkey; required iff pqSecretKey
+ * @property {string}            [pqKid]        — fingerprint of the matching pubkey; required iff pqSecretKey, refused if it is not that fingerprint
  *
  * @typedef {Object} Signer
  * @property {(rawBody: string|Buffer, opts?: { event?: string, deliveryId?: string }) => Record<string,string>} sign
@@ -152,6 +152,10 @@ export function createSigner(opts) {
     if (!pqSecretKey) throw new TypeError('createSigner: pqPublicKey describes pqSecretKey, which was not provided')
     checkSignerKeyPair_(pqSecretKey, pqAlgorithm, normalisePubKey_(pqPublicKey, 'pqPublicKey', 'createSigner'), pqKid)
   }
+  // The kid is always checked, not only when pqPublicKey is given: the public
+  // key is recomputed from the secret key, and pqKid must be its fingerprint,
+  // the same rule createVerifier applies to a pinned kid.
+  if (pqSecretKey) checkSignerKid_(pqSecretKey, pqAlgorithm, pqKid)
   return {
     pqKid,
     pqAlgorithm,
@@ -210,6 +214,23 @@ export function createSigner(opts) {
     if (event)      headers['X-KXCO-Event']    = event
     if (deliveryId) headers['X-KXCO-Delivery'] = deliveryId
     return headers
+  }
+}
+
+// Every signer with a PQ key checks that pqKid is the fingerprint of the
+// public key, recomputed from the secret key (FIPS 204: t = A*s1 + s2, and the
+// public key is rho and t1), so a wrong kid never reaches X-KXCO-PQ-Kid.
+function checkSignerKid_(secretKey, algorithm, kid) {
+  const scheme = algorithm === 'ml-dsa-87' ? mlDsa87.ml_dsa87 : mlDsa.ml_dsa65
+  let publicKey
+  try {
+    publicKey = scheme.getPublicKey(secretKey instanceof Uint8Array ? secretKey : new Uint8Array(secretKey))
+  } catch {
+    throw new TypeError(`createSigner: pqSecretKey is not a valid ${algorithm} secret key`)
+  }
+  const fp = fingerprint(publicKey)
+  if (fp !== kid) {
+    throw new TypeError(`createSigner: pqKid ${kid} is not the fingerprint of pqSecretKey's public key (${fp})`)
   }
 }
 
