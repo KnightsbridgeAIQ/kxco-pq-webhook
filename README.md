@@ -278,7 +278,8 @@ Builds a reusable signing object. At least one of `hmacSecret` or `pqSecretKey` 
 opts:
   hmacSecret   string | Buffer        // shared HMAC-SHA256 secret
   pqSecretKey  Buffer | Uint8Array    // ML-DSA-87 (4896 bytes) or ML-DSA-65 (4032 bytes) secret key; decides the header form
-  pqKid        string                 // fingerprint of the matching public key; required when pqSecretKey is set
+  pqKid        string                 // fingerprint of the matching public key; required when pqSecretKey is set,
+                                      // and refused when it is not that fingerprint
 
 Returns:
   signer.sign(rawBody, { event?, deliveryId? }) → Record<string, string>

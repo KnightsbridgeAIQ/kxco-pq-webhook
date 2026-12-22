@@ -72,11 +72,12 @@ test('an ML-DSA-65 signer still emits ml-dsa-65=<hex> through the upstream helpe
 })
 
 test('a key of one set never verifies a header of the other, even under a matching kid', () => {
-  // Each signer names the OTHER key's kid, so the kid check passes and only
-  // the set can refuse it. (A verifier whose pin is not its own key's
-  // fingerprint is refused when it is built, so the pin stays honest.)
-  const h87 = createSigner({ pqSecretKey: K87.secretKey, pqKid: KID65 }).sign(BODY)
-  const h65 = createSigner({ pqSecretKey: K65.secretKey, pqKid: KID87 }).sign(BODY)
+  // Each header is relabelled with the OTHER key's kid, so the kid check passes
+  // and only the set can refuse it. (Signers and verifiers both refuse a kid
+  // that is not their own key's fingerprint when built, so the kid header is
+  // changed after signing.)
+  const h87 = { ...createSigner({ pqSecretKey: K87.secretKey, pqKid: KID87 }).sign(BODY), 'X-KXCO-PQ-Kid': KID65 }
+  const h65 = { ...createSigner({ pqSecretKey: K65.secretKey, pqKid: KID65 }).sign(BODY), 'X-KXCO-PQ-Kid': KID87 }
   assert.equal(pqVerifier(K65.publicKey, KID65).verify(h87, BODY).reason, 'pq_invalid')
   assert.equal(pqVerifier(K87.publicKey, KID87).verify(h65, BODY).reason, 'pq_invalid')
 })
