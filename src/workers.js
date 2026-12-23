@@ -25,7 +25,7 @@
 // Same module works in any Fetch-API environment: Cloudflare Workers, Deno,
 // Bun, Vercel Edge Functions, browser service workers, etc.
 
-import { signResponse, isStreamingBody } from './response-core.js'
+import { signResponse } from './response-core.js'
 
 /**
  * @typedef {import('./builders.js').Verifier}      Verifier

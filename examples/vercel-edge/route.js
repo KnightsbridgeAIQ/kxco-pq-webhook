@@ -32,7 +32,9 @@ export async function POST(request) {
     pinnedKid:   PINNED_KID,
   })
 
-  if (!r.timestampOk || !r.kidOk || (!r.hmacOk && !r.pqOk)) {
+  // Both signatures must verify. Accepting either would let HMAC alone through,
+  // which is weaker than the ML-DSA signature this delivery also carries.
+  if (!r.timestampOk || !r.kidOk || !r.hmacOk || !r.pqOk) {
     return Response.json({ error: 'invalid' }, { status: 401 })
   }
 

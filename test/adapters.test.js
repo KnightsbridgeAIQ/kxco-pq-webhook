@@ -144,7 +144,7 @@ test('hono pqWebhook: invalid sig → 401, next() not called', async () => {
   const { headers } = buildSignedRequest('{"original":"body"}')
   const c = fakeHonoContext({ body: '{"tampered":"body"}', headers })
   let nextCalled = false
-  const res = await honoPq(buildVerifier())(c, async () => { nextCalled = true })
+  await honoPq(buildVerifier())(c, async () => { nextCalled = true })
   assert.equal(nextCalled, false)
   assert.equal(c.lastResponse.status, 401)
   assert.equal(c.lastResponse.obj.code, 'kxco_webhook_unverified')
