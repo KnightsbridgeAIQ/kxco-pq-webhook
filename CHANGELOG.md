@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.3 (2026-12-23)
+
+Code quality and examples. No change to the API or its behaviour.
+
+- **The examples require both signatures.** Five examples (AWS Lambda, Cloudflare Workers, Express, Next.js, Vercel Edge) call `verifyDelivery` directly and accepted a delivery when either the HMAC or the ML-DSA signature verified, so HMAC alone was enough. They now require both, which is what `createVerifier` does by default (`required: 'both'`). Code copied from an example now holds the same line as the library. The Express and Next.js examples also log events as single-line JSON, so a newline inside a payload cannot forge a log entry.
+- **ESLint in CI.** `npm run lint` was `node -c` over ten files, which checks syntax only. It is now ESLint 10 with its recommended rules across `src`, `test` and `examples`. Two rules are relaxed on purpose: names starting with `_` mark values kept unused deliberately, and an empty `catch` marks a failure that is expected and changes nothing.
+- **Dead code removed.** `src/express.js` bound `res.json` to a variable it never used, and `src/hono.js` and `src/workers.js` imported `isStreamingBody` without calling it.
+
 ## 1.5.2 (2026-12-23)
 
 Dependencies. No change to the API or its behaviour.

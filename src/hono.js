@@ -16,7 +16,7 @@
 //     return c.json({ ok: true })
 //   })
 
-import { signResponse, isStreamingBody } from './response-core.js'
+import { signResponse } from './response-core.js'
 
 /**
  * @typedef {import('./builders.js').Verifier} Verifier
