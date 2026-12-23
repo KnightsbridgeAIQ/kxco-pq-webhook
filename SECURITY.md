@@ -2,18 +2,18 @@
 
 ## Supported versions
 
-Only the latest minor on the latest major is supported during the v0.x period.
+Security fixes go into the latest minor release of the current major version.
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | ✅        |
-| < 0.1   | ❌        |
+| 1.5.x   | ✅        |
+| < 1.5   | ❌        |
 
 ## Reporting a vulnerability
 
 **Do not open a public GitHub issue for security reports.**
 
-Email `john@knightsbridgelaw.com` with subject line: `[kxco-post-quantum-webhook] SECURITY: <one-line summary>`
+Email `security@kxco.ai` (or open a [private security advisory](https://github.com/KnightsbridgeAIQ/kxco-pq-webhook/security/advisories/new)) with subject line: `[kxco-post-quantum-webhook] SECURITY: <one-line summary>`
 
 Acknowledgement within **2 business days**. Triage decision within **5 business days**.
 Coordinated disclosure with a **90-day** default window; sooner where the fix ships sooner.
@@ -46,4 +46,4 @@ extortion, data sale, or public disclosure ahead of the window above.
 
 ## Bug bounty
 
-No formal bounty programme yet. We commit to public acknowledgement on every confirmed fix, and to crediting reporters in the changelog unless they request anonymity. Cash bounties may be offered for critical findings at our discretion during this v0.x period.
+No formal bounty programme yet. We commit to public acknowledgement on every confirmed fix, and to crediting reporters in the changelog unless they request anonymity. Cash bounties may be offered for critical findings at our discretion.
