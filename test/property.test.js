@@ -17,7 +17,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { mlDsa, fingerprint } from 'kxco-post-quantum'
 import { createSigner, createVerifier, signBodyJws, verifyBodyJws, webhook } from '../src/index.js'
 
@@ -83,12 +83,12 @@ function changedSignature(value, prefix, at) {
 
 // ── properties ──────────────────────────────────────────────────────────────
 
-test('the harness fails a property that is false', () => {
-  assert.throws(() => fc.assert(fc.property(fc.integer(), (n) => n + 1 === n), { numRuns: 10 }))
+test('the harness fails a property that is false', async () => {
+  await assert.rejects(fc.assert(fc.property(fc.integer(), (n) => n + 1 === n), { numRuns: 10 }))
 })
 
-test('a dual-signed delivery of any body verifies under every policy, however the headers arrive', () => {
-  fc.assert(fc.property(body, secret, token, token, (b, s, event, deliveryId) => {
+test('a dual-signed delivery of any body verifies under every policy, however the headers arrive', async () => {
+  await fc.assert(fc.property(body, secret, token, token, (b, s, event, deliveryId) => {
     const headers = createSigner({ hmacSecret: s, pqSecretKey: K1.secretKey, pqKid: K1.kid }).sign(b, { event, deliveryId })
     if (event !== undefined && headers['X-KXCO-Event'] !== event) return false
     if (deliveryId !== undefined && headers['X-KXCO-Delivery'] !== deliveryId) return false
@@ -108,8 +108,8 @@ test('a dual-signed delivery of any body verifies under every policy, however th
   }), SIGNING)
 })
 
-test('a delivery whose body has changed fails every policy', () => {
-  fc.assert(fc.property(body, secret, fc.constantFrom('flip', 'add', 'drop'), fc.nat(), (b, s, how, at) => {
+test('a delivery whose body has changed fails every policy', async () => {
+  await fc.assert(fc.property(body, secret, fc.constantFrom('flip', 'add', 'drop'), fc.nat(), (b, s, how, at) => {
     const headers = createSigner({ hmacSecret: s, pqSecretKey: K1.secretKey, pqKid: K1.kid }).sign(b)
     const other = changedBody(b, how, at)
     fc.pre(!other.equals(bytesOf(b)))
@@ -121,14 +121,14 @@ test('a delivery whose body has changed fails every policy', () => {
   }), SIGNING)
 })
 
-test('a delivery whose timestamp has changed fails every policy, with the body untouched', () => {
+test('a delivery whose timestamp has changed fails every policy, with the body untouched', async () => {
   const change = fc.oneof(
     fc.integer({ min: -300, max: 300 }).filter((k) => k !== 0).map((k) => (ts) => String(Number(ts) + k)),
     fc.constantFrom((ts) => `0${ts}`, (ts) => `${ts} `, (ts) => ` ${ts}`, (ts) => `${ts}.0`, (ts) => `${ts}.`),
     fc.string({ maxLength: 20 }).map((x) => (ts) => `${ts}.${x}`),
     fc.string({ maxLength: 20 }).map((x) => (ts) => (x === ts ? `${x}0` : x)),
   )
-  fc.assert(fc.property(body, secret, change, (b, s, f) => {
+  await fc.assert(fc.property(body, secret, change, (b, s, f) => {
     const headers = createSigner({ hmacSecret: s, pqSecretKey: K1.secretKey, pqKid: K1.kid }).sign(b)
     const ts = headers['X-KXCO-Timestamp']
     const moved = { ...headers, 'X-KXCO-Timestamp': f(ts) }
@@ -138,8 +138,8 @@ test('a delivery whose timestamp has changed fails every policy, with the body u
   }), SIGNING)
 })
 
-test('the timestamp window decides: a correctly signed delivery verifies inside windowSeconds and is refused as timestamp_skew outside it', () => {
-  fc.assert(fc.property(body, secret, fc.integer({ min: 0, max: 3600 }), fc.nat({ max: 10_000_000 }), fc.boolean(), (b, s, windowSeconds, offset, ahead) => {
+test('the timestamp window decides: a correctly signed delivery verifies inside windowSeconds and is refused as timestamp_skew outside it', async () => {
+  await fc.assert(fc.property(body, secret, fc.integer({ min: 0, max: 3600 }), fc.nat({ max: 10_000_000 }), fc.boolean(), (b, s, windowSeconds, offset, ahead) => {
     // Clear of the boundary by two seconds either way, so the clock moving
     // during the case cannot change the answer.
     fc.pre(offset <= windowSeconds - 2 || offset >= windowSeconds + 2)
@@ -158,9 +158,9 @@ test('the timestamp window decides: a correctly signed delivery verifies inside 
   }), SIGNING)
 })
 
-test('each required policy passes exactly the deliveries its rule allows', () => {
+test('each required policy passes exactly the deliveries its rule allows', async () => {
   const STATES = ['intact', 'changed', 'removed']
-  fc.assert(fc.property(body, secret, fc.nat(), (b, s, at) => {
+  await fc.assert(fc.property(body, secret, fc.nat(), (b, s, at) => {
     const signed = createSigner({ hmacSecret: s, pqSecretKey: K1.secretKey, pqKid: K1.kid }).sign(b)
     const v = verifiers(s)
     // Every combination of the three signature headers being intact, changed
@@ -192,9 +192,9 @@ test('each required policy passes exactly the deliveries its rule allows', () =>
   }), { numRuns: 8 })
 })
 
-test('key rotation: a delivery from any listed key verifies and resolvedKid names it; an unlisted key is refused', () => {
+test('key rotation: a delivery from any listed key verifies and resolvedKid names it; an unlisted key is refused', async () => {
   const hex = (u8) => Buffer.from(u8).toString('hex')
-  fc.assert(fc.property(body, fc.constantFrom(0, 1, 2), fc.boolean(), fc.boolean(), (b, who, swap, asHex) => {
+  await fc.assert(fc.property(body, fc.constantFrom(0, 1, 2), fc.boolean(), fc.boolean(), (b, who, swap, asHex) => {
     const sender = [K1, K2, K3][who]
     const listed = swap ? [K2, K1] : [K1, K2]
     const v = createVerifier({
@@ -215,14 +215,14 @@ test('key rotation: a delivery from any listed key verifies and resolvedKid name
   }), SIGNING)
 })
 
-test('compact JWS: any body round-trips with its claims; a changed body, another key, another audience or a stale iat is refused', () => {
+test('compact JWS: any body round-trips with its claims; a changed body, another key, another audience or a stale iat is refused', async () => {
   const audience = fc.option(fc.oneof(
     fc.stringMatching(/^https:\/\/[a-z0-9-]{1,20}\.example\/[a-z0-9/-]{0,20}$/),
     fc.string({ minLength: 1, maxLength: 40 }),
   ), { nil: undefined })
   // An iat more than the default 300 seconds either side of now.
   const skewArb = fc.integer({ min: 302, max: 10_000_000 }).chain((k) => fc.constantFrom(k, -k))
-  fc.assert(fc.property(body, token, token, audience, fc.boolean(), skewArb, (b, event, deliveryId, aud, derive, skew) => {
+  await fc.assert(fc.property(body, token, token, audience, fc.boolean(), skewArb, (b, event, deliveryId, aud, derive, skew) => {
     const jws = signBodyJws({
       rawBody: b, secretKey: K1.secretKey, ...(derive ? { publicKey: K1.publicKey } : { kid: K1.kid }),
       event, deliveryId, audience: aud,
@@ -246,7 +246,7 @@ test('compact JWS: any body round-trips with its claims; a changed body, another
   }), SIGNING)
 })
 
-test('compact JWS: verifyBodyJws never throws and never passes a token it did not issue', () => {
+test('compact JWS: verifyBodyJws never throws and never passes a token it did not issue', async () => {
   const rawBody = '{"event":"invoice.paid","amount":12500}'
   const real = signBodyJws({ rawBody, secretKey: K1.secretKey, kid: K1.kid })
   const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -261,13 +261,13 @@ test('compact JWS: verifyBodyJws never throws and never passes a token it did no
     oneCharChanged,
     fc.anything(),
   )
-  fc.assert(fc.property(tokenArb, (t) => {
+  await fc.assert(fc.property(tokenArb, (t) => {
     const r = verifyBodyJws({ token: t, rawBody, publicKey: K1.publicKey })
     return r.valid === false && typeof r.reason === 'string'
   }), { numRuns: 300 })
 })
 
-test('verify never throws and never passes arbitrary signature headers', () => {
+test('verify never throws and never passes arbitrary signature headers', async () => {
   const now = () => String(Math.floor(Date.now() / 1000))
   const value = fc.oneof(
     fc.string({ maxLength: 80 }),
@@ -282,7 +282,7 @@ test('verify never throws and never passes arbitrary signature headers', () => {
     'x-kxco-pq-signature': value,
     'x-kxco-pq-kid': fc.oneof({ weight: 3, arbitrary: fc.constant(K1.kid) }, { weight: 1, arbitrary: value }),
   }, { requiredKeys: [] })
-  fc.assert(fc.property(headers, body, secret, (h, b, s) => {
+  await fc.assert(fc.property(headers, body, secret, (h, b, s) => {
     const v = verifiers(s)
     return POLICIES.every((policy) => {
       const r = v[policy].verify(h, b)
