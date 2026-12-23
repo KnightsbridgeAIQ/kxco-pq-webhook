@@ -21,7 +21,7 @@ await app.register(pqWebhookPlugin, {
   // would otherwise auto-parse JSON, destroying the signed envelope).
 })
 
-app.post('/webhooks/kxco', async (req, reply) => {
+app.post('/webhooks/kxco', async (req) => {
   // req.kxcoWebhook is the structured verify result.
   // If the signature failed, the plugin already sent a 401 before reaching here.
   const event = JSON.parse(req.body.toString('utf-8'))

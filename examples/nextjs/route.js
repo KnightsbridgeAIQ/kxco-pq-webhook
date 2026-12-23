@@ -24,9 +24,11 @@ export async function POST(request) {
   })
   if (!r.timestampOk) return Response.json({ error: 'stale timestamp' }, { status: 401 })
   if (!r.kidOk)       return Response.json({ error: 'unknown kid' }, { status: 401 })
-  if (!r.hmacOk && !r.pqOk) return Response.json({ error: 'invalid signature' }, { status: 401 })
+  // Both signatures must verify. Accepting either would let HMAC alone through.
+  if (!r.hmacOk || !r.pqOk) return Response.json({ error: 'invalid signature' }, { status: 401 })
 
   const event = JSON.parse(rawBody)
-  // Process the event
+  // One line per event: a newline inside the payload cannot forge a log entry.
+  console.log('verified event:', JSON.stringify(event))
   return Response.json({ ok: true })
 }

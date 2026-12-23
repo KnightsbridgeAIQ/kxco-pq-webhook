@@ -26,10 +26,11 @@ app.post('/webhooks/kxco', (req, res) => {
   })
   if (!r.timestampOk) return res.status(401).json({ error: 'stale timestamp' })
   if (!r.kidOk)       return res.status(401).json({ error: 'unknown kid' })
-  if (!r.hmacOk && !r.pqOk) return res.status(401).json({ error: 'invalid signature' })
+  // Both signatures must verify. Accepting either would let HMAC alone through.
+  if (!r.hmacOk || !r.pqOk) return res.status(401).json({ error: 'invalid signature' })
 
   const event = JSON.parse(req.body.toString('utf8'))
-  console.log('verified event:', headers['x-kxco-event'], event)
+  console.log('verified event:', JSON.stringify(headers['x-kxco-event']), JSON.stringify(event).replace(/[\r\n]/g, ''))
   res.json({ ok: true })
 })
 
