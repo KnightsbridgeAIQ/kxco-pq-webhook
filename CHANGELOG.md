@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.2 (2026-12-23)
+
+Dependencies. No change to the API or its behaviour.
+
+- **`kxco-post-quantum` peer dependency floor moves from `^1.13.0` to `^1.16.1`.** 1.16.1 is the release whose `signDelivery` refuses a `pqKid` that is not its key's fingerprint, and the dual-signed ML-DSA-65 path here calls it. With the floor raised, an install of this package cannot pair it with a `kxco-post-quantum` that lacks the check. Development dependency floor `^1.15.0` to `^1.16.1`.
+- **`fast-check` 4.11.1 to 5.0.1 (development only).** In 5.0, `fc.assert` returns a promise and the default export is gone. `test/property.test.js` now imports the namespace and awaits every assertion; without that, a property that failed would have passed unnoticed. The harness self-test, which requires a false property to fail, now awaits the rejection. 138 tests pass.
+
 ## 1.5.1 (2026-12-23)
 
 Security hardening. Thanks to iblitzc0de, who found this while re-testing the 1.5.0 fixes.
