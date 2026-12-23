@@ -103,7 +103,6 @@ export function pqResponseSigner(opts) {
 
   return function kxcoResponseSignerMiddleware(req, res, next) {
     const origSend = res.send.bind(res)
-    const origJson = res.json.bind(res)
 
     function attachAndSend(body) {
       if (isStreamingBody(body)) {

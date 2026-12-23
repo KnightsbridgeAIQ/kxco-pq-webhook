@@ -28,7 +28,7 @@ test('fastify plugin: valid signed delivery → handler runs, kxcoWebhook decora
   await app.register(pqWebhookPlugin, {
     verifier: createVerifier({ hmacSecret: HMAC, pqPublicKey: KP.publicKey, pinnedKid: KID, required: 'both' }),
   })
-  app.post('/hook', async (req, reply) => ({
+  app.post('/hook', async (req) => ({
     ok: req.kxcoWebhook.ok,
     bodyType: Buffer.isBuffer(req.body) ? 'buffer' : typeof req.body,
   }))

@@ -1,6 +1,6 @@
 {
   "name": "kxco-post-quantum-webhook",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Post-quantum webhooks: HMAC-SHA256 plus ML-DSA-87 or ML-DSA-65 over the same bytes, so a receiver can prove who sent each delivery. Express, Fastify, Hono, Cloudflare Workers and Vercel adapters, key rotation with a drain window and optional compact JWS.",
   "keywords": [
     "post-quantum",
@@ -120,14 +120,17 @@
     "kxco-post-quantum": "^1.16.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
     "fast-check": "5.0.1",
     "fastify": "^5.0.0",
+    "globals": "^17.15.1",
     "kxco-post-quantum": "^1.16.1"
   },
   "scripts": {
     "test": "node --test --test-reporter=spec test/builders.test.js test/client.test.js test/adapters.test.js test/fastify.test.js test/response-signing.test.js test/verified-fetch.test.js test/jws-signature.test.js test/property.test.js test/ml-dsa-87.test.js test/hardening.test.js",
     "test:cov": "node --test --experimental-test-coverage test/builders.test.js test/client.test.js test/adapters.test.js test/fastify.test.js test/response-signing.test.js test/verified-fetch.test.js",
-    "lint": "node -c src/index.js && node -c src/builders.js && node -c src/client.js && node -c src/response-core.js && node -c src/verified-fetch.js && node -c src/express.js && node -c src/fastify.js && node -c src/hono.js && node -c src/workers.js && node -c src/vercel.js",
+    "lint": "eslint .",
     "evidence": "node scripts/build-evidence.mjs"
   },
   "publishConfig": {
