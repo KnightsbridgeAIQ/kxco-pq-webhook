@@ -59,6 +59,13 @@ function envelopeV2_(context, timestamp, event, deliveryId, rawBody) {
   return Buffer.concat([head, body])
 }
 
+// An empty Buffer is truthy, so it would pass for a configured secret while
+// anyone can compute an HMAC under it. Buffer.from(process.env.X ?? '') gives one
+// when the variable is not set.
+function refuseEmptySecret_(secret, who) {
+  if (secret instanceof Uint8Array && secret.length === 0) throw new TypeError(`${who}: hmacSecret is empty`)
+}
+
 function hmacHexBytes_(secret, message) {
   return createHmac('sha256', typeof secret === 'string' ? Buffer.from(secret, 'utf8') : secret).update(message).digest('hex')
 }
@@ -130,6 +137,7 @@ export function createSigner(opts) {
     throw new TypeError('createSigner: opts must be an object')
   }
   const { hmacSecret, pqSecretKey, pqKid, pqPublicKey, envelope: envelopeVersion = 'v1' } = opts
+  refuseEmptySecret_(hmacSecret, 'createSigner')
   if (!hmacSecret && !pqSecretKey) {
     throw new TypeError('createSigner: at least one of { hmacSecret, pqSecretKey } is required')
   }
@@ -316,6 +324,7 @@ export function createVerifier(opts) {
     throw new TypeError('createVerifier: pinnedKids is mutually exclusive with pinnedKid/pqPublicKey — pick one shape')
   }
   const hasPqConfig = !!(pqPublicKey || pinnedKids)
+  refuseEmptySecret_(hmacSecret, 'createVerifier')
   if (!hmacSecret && !hasPqConfig) {
     throw new TypeError('createVerifier: at least one of { hmacSecret, pqPublicKey, pinnedKids } is required')
   }

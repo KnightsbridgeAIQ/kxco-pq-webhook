@@ -243,3 +243,10 @@ test('envelope v2 vectors: every case gives the pinned result', async () => {
     assert.equal(r.pqOk, c.expect_pq_ok, `${c.name} [pq]`)
   }
 })
+
+test('an empty hmacSecret is refused, not used as a key', () => {
+  for (const empty of [Buffer.alloc(0), new Uint8Array(0)]) {
+    assert.throws(() => createVerifier({ hmacSecret: empty, required: 'hmac' }), /hmacSecret is empty/)
+    assert.throws(() => createSigner({ hmacSecret: empty }), /hmacSecret is empty/)
+  }
+})
