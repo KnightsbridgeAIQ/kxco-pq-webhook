@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.4 (2026-12-30)
+
+Security update, recommended for everyone who verifies webhooks. Advisory: GHSA-rh8c-r228-rpvr.
+
+- **`createVerifier` and `createSigner` require a non-empty HMAC secret.** Both now throw on an empty one, so a missing setting is reported as soon as the service starts. Earlier versions accepted an empty `Buffer` or `Uint8Array`, so a verifier set to `required: 'hmac'` and running without its secret could accept a delivery from anyone. The default, `required: 'both'`, also required a valid ML-DSA signature throughout. If your secret is set, everything works exactly as before.
+- **Update `kxco-post-quantum` to 1.16.3 as well.** It has the same update for code that calls its `webhook` functions directly.
+- **Tests.** `test/hardening.test.js` adds a test for the check.
+
 ## 1.5.3 (2026-12-23)
 
 Code quality and examples. No change to the API or its behaviour.
