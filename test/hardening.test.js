@@ -250,3 +250,13 @@ test('an empty hmacSecret is refused, not used as a key', () => {
     assert.throws(() => createSigner({ hmacSecret: empty }), /hmacSecret is empty/)
   }
 })
+
+test('an empty hmacSecret is refused under every required policy, with a key pinned', () => {
+  for (const empty of [Buffer.alloc(0), new Uint8Array(0)]) {
+    for (const required of ['hmac', 'pq', 'both', 'either', undefined]) {
+      assert.throws(
+        () => createVerifier({ hmacSecret: empty, pqPublicKey: K87.publicKey, pinnedKid: KID87, required }),
+        /hmacSecret is empty/, `required: ${required}`)
+    }
+  }
+})
