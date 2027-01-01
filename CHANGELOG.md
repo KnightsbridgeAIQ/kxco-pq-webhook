@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.4 (2027-01-04)
+## 1.5.4 (2027-01-01)
 
 Security update, recommended for everyone who verifies webhooks. Advisory: GHSA-rh8c-r228-rpvr.
 
